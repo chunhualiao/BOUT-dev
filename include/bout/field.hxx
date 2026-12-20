@@ -532,18 +532,8 @@ inline BoutReal mean(const BinaryExpr<ResT, L, R, Func>& f, bool allpe = false,
   return bout::reduce::Mean::finalize(state);
 }
 
-namespace bout::op {
-struct Pow {
-  template <typename LView, typename RView>
-  BOUT_HOST_DEVICE BOUT_FORCEINLINE BoutReal operator()(int idx, const LView& L,
-                                                        const RView& R) const {
-    return ::pow(L(idx), R(idx));
-  }
-  BOUT_HOST_DEVICE BOUT_FORCEINLINE BoutReal operator()(BoutReal a, BoutReal b) const {
-    return ::pow(a, b);
-  }
-};
-}; // namespace bout::op
+class Field3DParallel;
+class FieldPerp;
 
 namespace bout::detail {
 template <typename T>
@@ -667,6 +657,32 @@ BinaryExpr<Field3D, L, R, bout::op::Pow> pow(const L& lhs, const R& rhs,
       rhs.getMesh()->getRegion(rgn), bout::detail::getPerpYIndex(rhs));
 }
 
+template <typename L, typename R>
+std::enable_if_t<is_expr_fieldperp_v<L> && is_expr_fieldperp_v<R>,
+                 BinaryExpr<FieldPerp, L, R, bout::op::Pow>>
+pow(const L& lhs, const R& rhs) {
+  ASSERT1_EXPR_COMPATIBLE(lhs, rhs);
+  ASSERT1(lhs.getIndex() == rhs.getIndex());
+  return bout::detail::makePowExpr<FieldPerp, L, R>(
+      static_cast<typename L::View>(lhs), static_cast<typename R::View>(rhs),
+      lhs.getMesh(), lhs.getLocation(), lhs.getDirections(), std::nullopt,
+      lhs.getMesh()->template getRegion<FieldPerp>("RGN_ALL"),
+      bout::detail::getPerpYIndex(lhs));
+}
+
+template <typename L, typename R>
+std::enable_if_t<is_expr_fieldperp_v<L> && is_expr_fieldperp_v<R>,
+                 BinaryExpr<FieldPerp, L, R, bout::op::Pow>>
+pow(const L& lhs, const R& rhs, const std::string& rgn) {
+  ASSERT1_EXPR_COMPATIBLE(lhs, rhs);
+  ASSERT1(lhs.getIndex() == rhs.getIndex());
+  return bout::detail::makePowExpr<FieldPerp, L, R>(
+      static_cast<typename L::View>(lhs), static_cast<typename R::View>(rhs),
+      lhs.getMesh(), lhs.getLocation(), lhs.getDirections(), std::nullopt,
+      lhs.getMesh()->template getRegion<FieldPerp>(rgn),
+      bout::detail::getPerpYIndex(lhs));
+}
+
 template <ExprField2D L, ExprConstant R>
 BinaryExpr<Field2D, L, Constant<R>, bout::op::Pow> pow(const L& lhs, R rhs) {
   return bout::detail::makePowExpr<Field2D, L, Constant<R>>(
@@ -737,6 +753,54 @@ BinaryExpr<Field3D, Constant<L>, R, bout::op::Pow> pow(L lhs, const R& rhs,
       rhs.getMesh()->getRegion(rgn), bout::detail::getPerpYIndex(rhs));
 }
 
+template <typename L, typename R>
+std::enable_if_t<is_expr_fieldperp_v<L> && is_expr_constant_v<R>,
+                 BinaryExpr<FieldPerp, L, Constant<BoutReal>, bout::op::Pow>>
+pow(const L& lhs, R rhs) {
+  return bout::detail::makePowExpr<FieldPerp, L, Constant<BoutReal>>(
+      static_cast<typename L::View>(lhs),
+      static_cast<typename Constant<BoutReal>::View>(static_cast<BoutReal>(rhs)),
+      lhs.getMesh(), lhs.getLocation(), lhs.getDirections(), std::nullopt,
+      lhs.getMesh()->template getRegion<FieldPerp>("RGN_ALL"),
+      bout::detail::getPerpYIndex(lhs));
+}
+
+template <typename L, typename R>
+std::enable_if_t<is_expr_fieldperp_v<L> && is_expr_constant_v<R>,
+                 BinaryExpr<FieldPerp, L, Constant<BoutReal>, bout::op::Pow>>
+pow(const L& lhs, R rhs, const std::string& rgn) {
+  return bout::detail::makePowExpr<FieldPerp, L, Constant<BoutReal>>(
+      static_cast<typename L::View>(lhs),
+      static_cast<typename Constant<BoutReal>::View>(static_cast<BoutReal>(rhs)),
+      lhs.getMesh(), lhs.getLocation(), lhs.getDirections(), std::nullopt,
+      lhs.getMesh()->template getRegion<FieldPerp>(rgn),
+      bout::detail::getPerpYIndex(lhs));
+}
+
+template <typename L, typename R>
+std::enable_if_t<is_expr_constant_v<L> && is_expr_fieldperp_v<R>,
+                 BinaryExpr<FieldPerp, Constant<BoutReal>, R, bout::op::Pow>>
+pow(L lhs, const R& rhs) {
+  return bout::detail::makePowExpr<FieldPerp, Constant<BoutReal>, R>(
+      static_cast<typename Constant<BoutReal>::View>(static_cast<BoutReal>(lhs)),
+      static_cast<typename R::View>(rhs), rhs.getMesh(), rhs.getLocation(),
+      rhs.getDirections(), std::nullopt,
+      rhs.getMesh()->template getRegion<FieldPerp>("RGN_ALL"),
+      bout::detail::getPerpYIndex(rhs));
+}
+
+template <typename L, typename R>
+std::enable_if_t<is_expr_constant_v<L> && is_expr_fieldperp_v<R>,
+                 BinaryExpr<FieldPerp, Constant<BoutReal>, R, bout::op::Pow>>
+pow(L lhs, const R& rhs, const std::string& rgn) {
+  return bout::detail::makePowExpr<FieldPerp, Constant<BoutReal>, R>(
+      static_cast<typename Constant<BoutReal>::View>(static_cast<BoutReal>(lhs)),
+      static_cast<typename R::View>(rhs), rhs.getMesh(), rhs.getLocation(),
+      rhs.getDirections(), std::nullopt,
+      rhs.getMesh()->template getRegion<FieldPerp>(rgn),
+      bout::detail::getPerpYIndex(rhs));
+}
+
 /*!
  * This macro takes a function \p func, which is
  * assumed to operate on a single BoutReal and return
@@ -753,9 +817,6 @@ BinaryExpr<Field3D, Constant<L>, R, bout::op::Pow> pow(L lhs, const R& rhs,
  * result for non-finite numbers
  *
  */
-class Field3DParallel;
-class FieldPerp;
-
 namespace bout::detail {
 template <typename T>
 using UnaryFieldResult_t =
@@ -789,7 +850,6 @@ std::optional<int> getPerpYIndex(const BinaryExpr<ResT, L, R, Func>& expr) {
   }
 }
 } // namespace bout::detail
-
 #ifdef FIELD_FUNC
 #error This macro has already been defined
 #else
