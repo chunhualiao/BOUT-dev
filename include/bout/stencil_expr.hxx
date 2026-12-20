@@ -830,8 +830,7 @@ DDY_stencil(const Field3DParallel& f, CELL_LOC outloc, const std::string& method
 }
 
 inline bout::stencil::DDYDispatchExpr
-DDY_stencil(const Field3D& f, CELL_LOC outloc = CELL_DEFAULT,
-            const std::string& method = "DEFAULT",
+DDY_stencil(const Field3D& f, CELL_LOC outloc, const std::string& method,
             const std::string& region = "RGN_NOBNDRY") {
   return DDY_stencil(f, outloc, parseField3DMethodString(method), region);
 }

@@ -1585,6 +1585,21 @@ TEST_F(FieldPerpTest, PowExpressionUsesBinaryExpr) {
   EXPECT_TRUE(IsFieldEqual(pow(expr, 2.0), 9.0));
 }
 
+TEST_F(FieldPerpTest, PowPreservesSliceAndOperandOrder) {
+  FieldPerp field{3.0};
+  field.setIndex(2);
+  const auto square = pow(field, 2);
+  const auto cube = pow(2.0f, field, "RGN_NOBNDRY");
+  const FieldPerp actual_square{square};
+  const FieldPerp actual_cube{cube};
+  EXPECT_EQ(actual_square.getIndex(), 2);
+  EXPECT_EQ(actual_cube.getIndex(), 2);
+  for (auto i : field.getRegion("RGN_NOBNDRY")) {
+    EXPECT_EQ(actual_square[i], 9.0);
+    EXPECT_EQ(actual_cube[i], 8.0);
+  }
+}
+
 TEST_F(FieldPerpTest, PowRegionLimitedExpressionConstructsFieldPerp) {
   FieldPerp field;
   field.setIndex(0);

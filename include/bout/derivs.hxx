@@ -169,8 +169,7 @@ Vector3D DDZ(const Vector3D& f, CELL_LOC outloc = CELL_DEFAULT,
              const std::string& region = "RGN_NOBNDRY");
 
 /// Compatibility overload for string-based callers.
-Vector3D DDZ(const Vector3D& v, CELL_LOC outloc = CELL_DEFAULT,
-             const std::string& method = "DEFAULT",
+Vector3D DDZ(const Vector3D& v, CELL_LOC outloc, const std::string& method,
              const std::string& region = "RGN_NOBNDRY");
 
 /// Calculate first partial derivative in Z
@@ -190,8 +189,7 @@ Vector2D DDZ(const Vector2D& f, CELL_LOC outloc = CELL_DEFAULT,
              const std::string& region = "RGN_NOBNDRY");
 
 /// Compatibility overload for string-based callers.
-Vector2D DDZ(const Vector2D& v, CELL_LOC outloc = CELL_DEFAULT,
-             const std::string& method = "DEFAULT",
+Vector2D DDZ(const Vector2D& v, CELL_LOC outloc, const std::string& method,
              const std::string& region = "RGN_NOBNDRY");
 
 ////////// SECOND DERIVATIVES //////////

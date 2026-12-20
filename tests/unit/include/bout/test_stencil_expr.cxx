@@ -2,11 +2,17 @@
 
 #include "test_extras.hxx"
 
+#include "bout/constants.hxx"
 #include "bout/derivs.hxx"
+#include "bout/difops.hxx"
 #include "bout/index_derivs_interface.hxx"
 #include "bout/stencil_expr.hxx"
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
 #include <string>
+#include <type_traits>
 
 #include "fake_mesh.hxx"
 #include "fake_mesh_fixture.hxx"
@@ -299,9 +305,22 @@ TEST_F(DDYDispatchExprTest, MatchesDDYC2) {
   EXPECT_TRUE(IsFieldEqual(actual, expected, "RGN_NOBNDRY"));
 }
 
+// Default calls must resolve to exactly one overload, including for vectors.
+static_assert(requires(const Vector2D& v2, const Vector3D& v3) {
+  DDZ(v2);
+  DDZ(v2, CELL_CENTRE);
+  DDZ(v3);
+  DDZ(v3, CELL_CENTRE);
+  DDZ(v2, CELL_CENTRE, "C2");
+  DDZ(v3, CELL_CENTRE, "C2");
+});
+
 TEST_F(DDYDispatchExprTest, RejectsWithoutParallelSlices) {
   auto input = makeTestField(mesh_staggered, CELL_CENTRE);
 
+  EXPECT_THROW((void)DDY_stencil(input), BoutException);
+  EXPECT_THROW((void)DDY_stencil(input, CELL_CENTRE), BoutException);
+  EXPECT_THROW((void)DDY_stencil(input, CELL_CENTRE, "C2"), BoutException);
   EXPECT_THROW((void)DDY_stencil(input, CELL_CENTRE, DIFF_C2), BoutException);
 }
 
@@ -355,3 +374,75 @@ TEST_F(DDYDispatchExprTwoSliceTest, ResolvesDefaultMethodFromMesh) {
   const auto expected = DDY(input, CELL_CENTRE, "C4", y_safe_region);
   EXPECT_TRUE(IsFieldEqual(actual, expected, y_safe_region));
 }
+
+namespace {
+class StencilIntegrationTest : public FakeMeshFixture_tmpl<5, 5, 8> {
+protected:
+  template <typename Expr>
+  void checkStencil(const std::string& name, const Expr& expr, const Field3D& expected) {
+    SCOPED_TRACE(name);
+    static_assert(!std::is_same_v<Expr, Field3D>);
+    constexpr BoutReal sentinel = -17.0;
+    Field3D actual{sentinel};
+    for (auto i : actual.getRegion("RGN_NOBNDRY")) {
+      actual[i] = std::numeric_limits<BoutReal>::quiet_NaN();
+    }
+    actual = expr;
+    EXPECT_EQ(actual.getLocation(), expected.getLocation());
+    EXPECT_EQ(actual.getRegionID(), actual.getMesh()->getRegionID("RGN_NOBNDRY"));
+    BoutReal max_error = 0.0;
+    BoutReal error2 = 0.0;
+    BoutReal reference2 = 0.0;
+    for (auto i : actual.getRegion("RGN_NOBNDRY")) {
+      ASSERT_TRUE(std::isfinite(actual[i])) << i.ind;
+      ASSERT_TRUE(std::isfinite(expected[i])) << i.ind;
+      const auto delta = actual[i] - expected[i];
+      max_error = std::max(max_error, std::abs(delta));
+      error2 += delta * delta;
+      reference2 += expected[i] * expected[i];
+    }
+    ASSERT_GT(reference2, 0.0);
+    RecordProperty(name + "_max_abs", max_error);
+    RecordProperty(name + "_relative_l2", std::sqrt(error2 / reference2));
+    EXPECT_LE(max_error, BoutRealTolerance);
+    for (auto i : actual.getRegion("RGN_GUARDS")) {
+      EXPECT_EQ(actual[i], sentinel) << i.ind;
+    }
+  }
+};
+} // namespace
+
+TEST_F(StencilIntegrationTest, ExplicitStencilsMatchEagerOperators) {
+  Field3D f, g;
+  f.allocate();
+  g.allocate();
+  for (auto i : f.getRegion("RGN_ALL")) {
+    f[i] = (i.x() + i.z() * i.z()) / 64.0;
+    g[i] = (i.x() * i.x() - i.y() * i.z()) / 32.0;
+  }
+  const auto c2 = DDZ(f, CELL_CENTRE, "C2");
+  const auto c4 = DDZ(f, CELL_CENTRE, "C4");
+  ASSERT_FALSE(IsFieldEqual(c2, c4, "RGN_NOBNDRY"));
+  checkStencil("C2", DDZ_stencil(f, CELL_CENTRE, DIFF_C2), c2);
+  checkStencil("C4", DDZ_stencil(f, CELL_CENTRE, "C4"), c4);
+  checkStencil("Arakawa", bracket_arakawa(f, g), bracket(f, g, BRACKET_ARAKAWA));
+}
+
+#if BOUT_HAS_FFTW
+TEST_F(StencilIntegrationTest, FftRemainsAnEagerMethod) {
+  Field3D wave;
+  wave.allocate();
+  const BoutReal k = TWOPI / wave.getNz();
+  for (auto i : wave.getRegion("RGN_ALL")) {
+    wave[i] = std::sin(k * i.z());
+  }
+  EXPECT_THROW((void)DDZ_stencil(wave, CELL_CENTRE, "FFT"), BoutException);
+  const auto eager = DDZ(wave, CELL_CENTRE, "FFT");
+  const auto fft = DDZ_FFT(wave);
+  for (auto i : wave.getRegion("RGN_NOBNDRY")) {
+    const auto expected = k * std::cos(k * i.z());
+    EXPECT_NEAR(eager[i], expected, FFTTolerance);
+    EXPECT_NEAR(fft[i], expected, FFTTolerance);
+  }
+}
+#endif

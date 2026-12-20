@@ -6,6 +6,8 @@
 
 #include "fake_mesh_fixture.hxx"
 
+#include <type_traits>
+
 // The unit tests use the global mesh
 using namespace bout::globals;
 
@@ -243,4 +245,41 @@ TEST_F(FieldTest, GetUniformFalse2D) {
 #if CHECK > 1
   EXPECT_THROW(getUniform(nonuniform), BoutException);
 #endif
+}
+
+namespace {
+template <typename F, typename T>
+void checkScalarPowers(T scalar) {
+  const F field{3.0};
+  const auto right = pow(field, scalar);
+  const auto left = pow(scalar, field);
+  static_assert(std::is_same_v<decltype(pow(field, scalar)),
+                               BinaryExpr<F, F, Constant<T>, bout::op::Pow>>);
+  static_assert(std::is_same_v<decltype(pow(scalar, field)),
+                               BinaryExpr<F, Constant<T>, F, bout::op::Pow>>);
+
+  const F square{right};
+  const F cube{left};
+  for (auto i : field.getRegion("RGN_ALL")) {
+    EXPECT_EQ(square[i], 9.0);
+    EXPECT_EQ(cube[i], 8.0);
+  }
+
+  const auto sum = field + 2.0;
+  const F restricted_right{pow(sum, scalar, "RGN_NOBNDRY")};
+  const F restricted_left{pow(scalar, sum, "RGN_NOBNDRY")};
+  for (auto i : field.getRegion("RGN_NOBNDRY")) {
+    EXPECT_EQ(restricted_right[i], 25.0);
+    EXPECT_EQ(restricted_left[i], 32.0);
+  }
+}
+} // namespace
+
+TEST_F(FieldTest, PowPreservesScalarTypeAndOperandOrder) {
+  checkScalarPowers<Field2D>(2);
+  checkScalarPowers<Field2D>(2.0f);
+  checkScalarPowers<Field2D>(2.0);
+  checkScalarPowers<Field3D>(2);
+  checkScalarPowers<Field3D>(2.0f);
+  checkScalarPowers<Field3D>(2.0);
 }
