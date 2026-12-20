@@ -30,9 +30,9 @@ Field3D makeTestField(Mesh* mesh, CELL_LOC location) {
   return result;
 }
 
-void fillTestField(Field3D& result) {
+void fillTestField(Field3D& result, BoutReal offset = 0.0) {
   for (auto i : result.getRegion("RGN_ALL")) {
-    result[i] = 0.1 * i.x() + 0.2 * i.y() + 0.3 * i.z() + 0.05 * i.x() * i.z();
+    result[i] = offset + 0.1 * i.x() + 0.2 * i.y() + 0.3 * i.z() + 0.05 * i.x() * i.z();
   }
 }
 
@@ -45,8 +45,10 @@ Field3DParallel makeParallelTestField(Mesh* mesh, CELL_LOC location) {
   for (size_t slice = 0; slice < result.numberParallelSlices(); ++slice) {
     result.yup(slice).allocate();
     result.ydown(slice).allocate();
-    fillTestField(result.yup(slice));
-    fillTestField(result.ydown(slice));
+    // Distinguish the two sides and each slice from the central field.
+    const BoutReal offset = 0.125 * (slice + 1);
+    fillTestField(result.yup(slice), offset);
+    fillTestField(result.ydown(slice), -offset);
   }
 
   return result;
@@ -177,7 +179,13 @@ TEST_P(DDXDispatchExprParamTest, MatchesDDX) {
 }
 
 TEST_P(DDXDispatchExprMethodTest, MatchesDDX) {
-  auto input = makeTestField(mesh_staggered, CELL_CENTRE);
+  Field3D input(mesh_staggered, CELL_CENTRE);
+  input.allocate();
+  // Nonzero fourth difference with negative, zero and positive centres for S2.
+  for (auto i : input.getRegion("RGN_ALL")) {
+    const BoutReal x = i.x() - 3.0;
+    input[i] = (x * x * x * x + 16.0 * x) / 256.0;
+  }
 
   const auto actual =
       Field3D{DDX(input, CELL_CENTRE, GetParam(), DDXDispatchExprTest::x_safe_region)};
@@ -185,6 +193,7 @@ TEST_P(DDXDispatchExprMethodTest, MatchesDDX) {
                                     DDXDispatchExprTest::x_safe_region);
 
   EXPECT_EQ(actual.getLocation(), CELL_CENTRE);
+  ASSERT_TRUE(finite(actual, DDXDispatchExprTest::x_safe_region));
   EXPECT_TRUE(IsFieldEqual(actual, expected, DDXDispatchExprTest::x_safe_region));
 }
 
@@ -302,6 +311,7 @@ TEST_F(DDYDispatchExprTest, MatchesDDYC2) {
   const auto expected = DDY(input, CELL_CENTRE, "C2");
 
   EXPECT_EQ(actual.getLocation(), CELL_CENTRE);
+  ASSERT_TRUE(finite(actual, "RGN_NOBNDRY"));
   EXPECT_TRUE(IsFieldEqual(actual, expected, "RGN_NOBNDRY"));
 }
 
@@ -360,6 +370,7 @@ TEST_F(DDYDispatchExprTwoSliceTest, MatchesDDYC4WithTwoSlicePairs) {
   const auto expected = DDY(input, CELL_CENTRE, "C4", y_safe_region);
 
   EXPECT_EQ(actual.getLocation(), CELL_CENTRE);
+  ASSERT_TRUE(finite(actual, y_safe_region));
   EXPECT_TRUE(IsFieldEqual(actual, expected, y_safe_region));
 }
 

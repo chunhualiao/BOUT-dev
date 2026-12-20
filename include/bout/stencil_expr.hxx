@@ -165,10 +165,10 @@ struct DDX_Dispatch_Op {
     const int ixm2 = i_xm(ixm, ny, nz);
 
     BoutReal ma = fabs(lhs(idx));
-    ma = BOUTMAX(ma, fabs(lhs(ixm)));
-    ma = BOUTMAX(ma, fabs(lhs(ixp)));
-    ma = BOUTMAX(ma, fabs(lhs(ixm2)));
-    ma = BOUTMAX(ma, fabs(lhs(ixp2)));
+    ma = fmax(ma, fabs(lhs(ixm)));
+    ma = fmax(ma, fabs(lhs(ixp)));
+    ma = fmax(ma, fabs(lhs(ixm2)));
+    ma = fmax(ma, fabs(lhs(ixp2)));
 
     const BoutReal sp_mm = lhs(ixm2) + ma;
     const BoutReal sp_m = lhs(ixm) + ma;
@@ -203,7 +203,7 @@ struct DDX_Dispatch_Op {
     const int ixm2 = i_xm(ixm, ny, nz);
 
     BoutReal result = (-lhs(ixp2) + 8.0 * lhs(ixp) - 8.0 * lhs(ixm) + lhs(ixm2)) / 12.0;
-    result += SIGN(lhs(idx))
+    result += (lhs(idx) < 0.0 ? -1.0 : 1.0)
               * (lhs(ixp2) - 4.0 * lhs(ixp) + 6.0 * lhs(idx) - 4.0 * lhs(ixm) + lhs(ixm2))
               / 12.0;
 
@@ -352,35 +352,35 @@ struct DDY_Dispatch_Op {
   CoordinatesAccessor coords;
   int nz{0};
   DIFF_METHOD method{DIFF_DEFAULT};
+  // Only the slice data is accessible on the device, not the owning Field3D objects.
+  const BoutReal* up[2]{};
+  const BoutReal* down[2]{};
 
-  template <typename LView>
-  BOUT_HOST_DEVICE BOUT_FORCEINLINE BoutReal apply_c2(int idx, const LView& lhs) const {
+  BOUT_HOST_DEVICE BOUT_FORCEINLINE BoutReal apply_c2(int idx) const {
     const int iyp = i_yp(idx, nz);
     const int iym = i_ym(idx, nz);
 
-    return 0.5 * (lhs.yup(0)(iyp) - lhs.ydown(0)(iym)) / coords.dy(idx);
+    return 0.5 * (up[0][iyp] - down[0][iym]) / coords.dy(idx);
   }
 
-  template <typename LView>
-  BOUT_HOST_DEVICE BOUT_FORCEINLINE BoutReal apply_c4(int idx, const LView& lhs) const {
+  BOUT_HOST_DEVICE BOUT_FORCEINLINE BoutReal apply_c4(int idx) const {
     const int iyp = i_yp(idx, nz);
     const int iym = i_ym(idx, nz);
     const int iyp2 = i_yp(iyp, nz);
     const int iym2 = i_ym(iym, nz);
 
-    return (-lhs.yup(1)(iyp2) + 8.0 * lhs.yup(0)(iyp) - 8.0 * lhs.ydown(0)(iym)
-            + lhs.ydown(1)(iym2))
+    return (-up[1][iyp2] + 8.0 * up[0][iyp] - 8.0 * down[0][iym] + down[1][iym2])
            / (12.0 * coords.dy(idx));
   }
 
   template <typename LView, typename RView>
-  BOUT_HOST_DEVICE BOUT_FORCEINLINE BoutReal operator()(int idx, const LView& lhs,
+  BOUT_HOST_DEVICE BOUT_FORCEINLINE BoutReal operator()(int idx, const LView& /*lhs*/,
                                                         const RView&) const {
     switch (method) {
     case DIFF_C2:
-      return apply_c2(idx, lhs);
+      return apply_c2(idx);
     case DIFF_C4:
-      return apply_c4(idx, lhs);
+      return apply_c4(idx);
     default:
       return 0.0;
     }
@@ -789,16 +789,21 @@ makeDDYStencilExpr(const FieldType& f, CELL_LOC outloc, DIFF_METHOD method,
 
   const auto region_id = f.getMesh()->getRegionID(region);
 
-  return bout::stencil::DDYDispatchExpr{
-      static_cast<Field3D::View>(f),
-      static_cast<Field3D::View>(f),
-      bout::stencil::DDY_Dispatch_Op{
-          CoordinatesAccessor{f.getCoordinates(resolved_outloc)}, f.getNz(), method},
-      f.getMesh(),
-      resolved_outloc,
-      f.getDirections(),
-      region_id,
-      f.getMesh()->getRegion(region)};
+  const auto view = static_cast<Field3D::View>(f);
+  bout::stencil::DDY_Dispatch_Op op{
+      CoordinatesAccessor{f.getCoordinates(resolved_outloc)}, f.getNz(), method};
+  for (int slice = 0; slice < required_slices; ++slice) {
+    op.up[slice] = view.yup(slice).data;
+    op.down[slice] = view.ydown(slice).data;
+  }
+  return bout::stencil::DDYDispatchExpr{view,
+                                        view,
+                                        op,
+                                        f.getMesh(),
+                                        resolved_outloc,
+                                        f.getDirections(),
+                                        region_id,
+                                        f.getMesh()->getRegion(region)};
 }
 
 } // namespace detail
