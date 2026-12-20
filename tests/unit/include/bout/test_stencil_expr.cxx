@@ -24,7 +24,8 @@ Field3D makeTestField(Mesh* mesh, CELL_LOC location) {
   result.allocate();
 
   for (auto i : result.getRegion("RGN_ALL")) {
-    result[i] = 0.1 * i.x() + 0.2 * i.y() + 0.3 * i.z() + 0.05 * i.x() * i.z();
+    const BoutReal x = i.x();
+    result[i] = (x * x * x + 2.0 * i.y() + 3.0 * i.z() + x * i.z()) / 256.0;
   }
 
   return result;
@@ -46,7 +47,7 @@ Field3DParallel makeParallelTestField(Mesh* mesh, CELL_LOC location) {
     result.yup(slice).allocate();
     result.ydown(slice).allocate();
     // Distinguish the two sides and each slice from the central field.
-    const BoutReal offset = 0.125 * (slice + 1);
+    const BoutReal offset = 0.125 * (slice + 1) * (slice + 1);
     fillTestField(result.yup(slice), offset);
     fillTestField(result.ydown(slice), -offset);
   }
@@ -222,6 +223,7 @@ TEST_F(DDXDispatchExprTest, RejectsUnsupportedMethods) {
   auto input = makeTestField(mesh_staggered, CELL_CENTRE);
 
   EXPECT_THROW((void)DDX(input, CELL_DEFAULT, DIFF_U1), BoutException);
+  EXPECT_THROW((void)DDX(input, CELL_XLOW, DIFF_W3), BoutException);
 }
 
 TEST_F(DDXDispatchExprTest, RejectsUnsupportedShearMethods) {
@@ -242,6 +244,8 @@ TEST_F(DDXDispatchExprTest, ResolvesCentredDefaultMethodFromMesh) {
   const auto centre_actual =
       Field3D{DDX(input, CELL_CENTRE, DIFF_DEFAULT, x_safe_region)};
   const auto centre_expected = expectedDDX(input, CELL_CENTRE, "C4", x_safe_region);
+  const auto c2 = expectedDDX(input, CELL_CENTRE, "C2", x_safe_region);
+  ASSERT_FALSE(IsFieldEqual(c2, centre_expected, x_safe_region));
   EXPECT_TRUE(IsFieldEqual(centre_actual, centre_expected, x_safe_region));
 }
 
@@ -287,6 +291,7 @@ TEST_F(DDZDispatchExprTest, RejectsUnsupportedMethods) {
   auto input = makeTestField(mesh_staggered, CELL_CENTRE);
 
   EXPECT_THROW((void)DDZ_stencil(input, CELL_DEFAULT, DIFF_FFT), BoutException);
+  EXPECT_THROW((void)DDZ_stencil(input, CELL_DEFAULT, "unknown"), BoutException);
 }
 
 TEST_F(DDZDispatchExprTest, ResolvesDefaultMethodFromMesh) {
@@ -358,8 +363,13 @@ TEST_F(DDYDispatchExprTest, ResolvesDefaultMethodFromMesh) {
   Options diff_options{{"ddy", {{"first", "C2"}}}};
   static_cast<FakeMesh*>(mesh_staggered)->initDerivs(&diff_options);
 
+  const Field3D& field = input;
   const auto actual = Field3D{DDY_stencil(input, CELL_CENTRE, DIFF_DEFAULT)};
+  const auto implicit_method = Field3D{DDY_stencil(field)};
+  const auto explicit_method = Field3D{DDY_stencil(field, CELL_CENTRE, "diff_c2")};
   const auto expected = DDY(input, CELL_CENTRE, "C2");
+  EXPECT_TRUE(IsFieldEqual(implicit_method, expected, "RGN_NOBNDRY"));
+  EXPECT_TRUE(IsFieldEqual(explicit_method, expected, "RGN_NOBNDRY"));
   EXPECT_TRUE(IsFieldEqual(actual, expected, "RGN_NOBNDRY"));
 }
 
@@ -368,6 +378,8 @@ TEST_F(DDYDispatchExprTwoSliceTest, MatchesDDYC4WithTwoSlicePairs) {
 
   const auto actual = Field3D{DDY_stencil(input, CELL_CENTRE, DIFF_C4, y_safe_region)};
   const auto expected = DDY(input, CELL_CENTRE, "C4", y_safe_region);
+  const auto c2 = DDY(input, CELL_CENTRE, "C2", y_safe_region);
+  ASSERT_FALSE(IsFieldEqual(c2, expected, y_safe_region));
 
   EXPECT_EQ(actual.getLocation(), CELL_CENTRE);
   ASSERT_TRUE(finite(actual, y_safe_region));

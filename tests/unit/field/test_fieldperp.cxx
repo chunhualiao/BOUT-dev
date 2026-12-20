@@ -1592,12 +1592,22 @@ TEST_F(FieldPerpTest, PowPreservesSliceAndOperandOrder) {
   const auto cube = pow(2.0f, field, "RGN_NOBNDRY");
   const FieldPerp actual_square{square};
   const FieldPerp actual_cube{cube};
+  FieldPerp exponent{2.0};
+  exponent.setIndex(2);
+  const auto power = pow(exponent, 1.0);
+  const FieldPerp nested{pow(square, power, "RGN_NOBNDRY")};
   EXPECT_EQ(actual_square.getIndex(), 2);
   EXPECT_EQ(actual_cube.getIndex(), 2);
+  EXPECT_EQ(nested.getIndex(), 2);
   for (auto i : field.getRegion("RGN_NOBNDRY")) {
     EXPECT_EQ(actual_square[i], 9.0);
     EXPECT_EQ(actual_cube[i], 8.0);
+    EXPECT_EQ(nested[i], 81.0);
   }
+#if CHECK > 0
+  exponent.setIndex(1);
+  EXPECT_THROW((void)pow(square, exponent), BoutException);
+#endif
 }
 
 TEST_F(FieldPerpTest, PowRegionLimitedExpressionConstructsFieldPerp) {
