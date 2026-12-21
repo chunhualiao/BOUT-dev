@@ -428,7 +428,7 @@ private:
 #define BOUTMAIN(ModelClass)                                       \
   int main(int argc, char** argv) {                                \
     try {                                                          \
-      const int init_err = BoutInitialise(argc, argv);             \
+      int init_err = BoutInitialise(argc, argv);                   \
       if (init_err < 0) {                                          \
         return 0;                                                  \
       }                                                            \

@@ -30,7 +30,7 @@ upwind = W3
 
 [mesh:ddz]
 
-first = C4
+first = FFT
 second = FFT
 upwind = W3
 
