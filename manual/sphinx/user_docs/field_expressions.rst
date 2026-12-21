@@ -36,6 +36,39 @@ For example::
 
 The right-hand side can stay lazy until the assignment to ``result``.
 
+Lazy stencils on 3D fields
+--------------------------
+
+A stencil reads neighbouring cells to compute one output value. Include
+``<bout/derivs.hxx>`` for the following operations. Given populated
+``Field3D`` inputs ``n`` and ``phi`` on the same mesh and at the same location::
+
+  const auto slope = DDZ_stencil(n, CELL_CENTRE, DIFF_C2);
+  Field3D gradient{slope};
+  Field3D transport{bracket_arakawa(phi, n)};
+
+Here both inputs are cell-centred. Building ``slope`` records the operation.
+Constructing ``gradient`` evaluates it. Keep the inputs, their storage,
+any parallel slices and the grid geometry unchanged until evaluation ends.
+Use a separate destination. In ``n = DDZ_stencil(n)``, a write can destroy
+a neighbour that a later calculation still needs.
+
+- ``DDZ_stencil`` supports C2 and C4. Ordinary ``DDZ`` remains eager and
+  supports FFT when the library is built with FFTW.
+- ``DDY_stencil`` requires the same input and output location and populated
+  pairs of parallel slices. C2 reads one pair and C4 reads two.
+- ``DDX`` on a ``Field3D`` now returns an expression. With integrated shear,
+  the input and output locations must match. The X derivative and its Z
+  correction use their respective default methods. An explicit method
+  applies to both. Each must use C2 or C4.
+- ``bracket_arakawa`` uses the Arakawa scheme. Use the ordinary
+  ``bracket`` interface when the scheme is configurable.
+
+These operations default to the interior (``RGN_NOBNDRY``). Fill any
+required guard cells before evaluating the stencil. A custom region must
+leave room for every neighbour read. A region that includes the outermost
+X or Y guard can require values beyond the allocated mesh.
+
 When evaluation happens
 -----------------------
 

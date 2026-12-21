@@ -25,7 +25,8 @@ Field3D makeTestField(Mesh* mesh, CELL_LOC location) {
 
   for (auto i : result.getRegion("RGN_ALL")) {
     const BoutReal x = i.x();
-    result[i] = (x * x * x + 2.0 * i.y() + 3.0 * i.z() + x * i.z()) / 256.0;
+    const BoutReal z = i.z();
+    result[i] = (x * x * x + 2.0 * i.y() + z * z * z + x * z) / 256.0;
   }
 
   return result;
@@ -222,8 +223,18 @@ TEST_F(DDXDispatchExprTest, UsesRequestedRegion) {
 TEST_F(DDXDispatchExprTest, RejectsUnsupportedMethods) {
   auto input = makeTestField(mesh_staggered, CELL_CENTRE);
 
+  EXPECT_THROW((void)DDX(input, CELL_DEFAULT, "unknown"), BoutException);
   EXPECT_THROW((void)DDX(input, CELL_DEFAULT, DIFF_U1), BoutException);
   EXPECT_THROW((void)DDX(input, CELL_XLOW, DIFF_W3), BoutException);
+}
+
+using DDXDispatchExprOneGuardTest = FakeMeshFixture;
+
+TEST_F(DDXDispatchExprOneGuardTest, RejectsInsufficientGuards) {
+  auto input = makeTestField(mesh_staggered, CELL_CENTRE);
+  ASSERT_EQ(mesh_staggered->getNguard(DIRECTION::X), 1);
+  EXPECT_NO_THROW((void)DDX(input, CELL_CENTRE, DIFF_C2));
+  EXPECT_THROW((void)DDX(input, CELL_CENTRE, DIFF_C4), BoutException);
 }
 
 TEST_F(DDXDispatchExprTest, RejectsUnsupportedShearMethods) {
@@ -260,21 +271,60 @@ TEST_F(DDXDispatchExprTest, ResolvesStaggeredDefaultMethodFromMesh) {
   const auto staggered_actual =
       Field3D{DDX(input, CELL_XLOW, DIFF_DEFAULT, x_safe_region)};
   const auto staggered_expected = expectedDDX(input, CELL_XLOW, "C2", x_safe_region);
+  const auto c4 = expectedDDX(input, CELL_XLOW, "C4", x_safe_region);
+  ASSERT_FALSE(IsFieldEqual(c4, staggered_expected, x_safe_region));
   EXPECT_TRUE(IsFieldEqual(staggered_actual, staggered_expected, x_safe_region));
 }
 
 TEST_F(DDXDispatchExprTest, IncludesIntegratedShearCorrection) {
   auto input = makeTestField(mesh_staggered, CELL_CENTRE);
-
   mesh_staggered->IncIntShear = true;
-  auto torsion = bout::FieldMetric(0.125, mesh_staggered);
-  mesh_staggered->getCoordinates()->setIntShiftTorsion(torsion);
-  CoordinatesAccessor::clear(mesh_staggered->getCoordinates());
+  auto* coords = mesh_staggered->getCoordinates();
 
-  const auto actual = Field3D{DDX(input, CELL_CENTRE, DIFF_C2, x_safe_region)};
+  // Populate the accessor before changing the coefficient, as a model may do.
+  const Field3D before{DDX(input, CELL_CENTRE, DIFF_C2, x_safe_region)};
+  coords->setIntShiftTorsion(bout::FieldMetric(0.125, mesh_staggered));
   const auto expected = expectedDDX(input, CELL_CENTRE, "C2", x_safe_region);
-
+  ASSERT_FALSE(IsFieldEqual(before, expected, x_safe_region));
+  const Field3D actual{DDX(input, CELL_CENTRE, DIFF_C2, x_safe_region)};
+  ASSERT_TRUE(finite(actual, x_safe_region));
   EXPECT_TRUE(IsFieldEqual(actual, expected, x_safe_region));
+}
+
+TEST_F(DDXDispatchExprTest, ShearUsesIndependentDefaultsAndExplicitOverrides) {
+  auto input = makeTestField(mesh_staggered, CELL_CENTRE);
+  mesh_staggered->IncIntShear = true;
+  mesh_staggered->getCoordinates()->setIntShiftTorsion(
+      bout::FieldMetric(0.125, mesh_staggered));
+  Options options{{"ddx", {{"first", "C2"}}}, {"ddz", {{"first", "C4"}}}};
+  static_cast<FakeMesh*>(mesh_staggered)->initDerivs(&options);
+
+  // The eager reference forwards DEFAULT to each direction independently.
+  const auto expected = expectedDDX(input, CELL_CENTRE, "DEFAULT", x_safe_region);
+  const auto c2 = expectedDDX(input, CELL_CENTRE, "C2", x_safe_region);
+  const auto c4 = expectedDDX(input, CELL_CENTRE, "C4", x_safe_region);
+  ASSERT_FALSE(IsFieldEqual(c2, expected, x_safe_region));
+  ASSERT_FALSE(IsFieldEqual(c4, expected, x_safe_region));
+  const Field3D actual{DDX(input, CELL_CENTRE, DIFF_DEFAULT, x_safe_region)};
+  const Field3D explicit_c2{DDX(input, CELL_CENTRE, "C2", x_safe_region)};
+  const Field3D explicit_c4{DDX(input, CELL_CENTRE, DIFF_C4, x_safe_region)};
+  ASSERT_TRUE(finite(actual, x_safe_region));
+  ASSERT_TRUE(finite(explicit_c2, x_safe_region));
+  ASSERT_TRUE(finite(explicit_c4, x_safe_region));
+  EXPECT_TRUE(IsFieldEqual(actual, expected, x_safe_region));
+  EXPECT_TRUE(IsFieldEqual(explicit_c2, c2, x_safe_region));
+  EXPECT_TRUE(IsFieldEqual(explicit_c4, c4, x_safe_region));
+}
+
+TEST_F(DDXDispatchExprTest, RejectsUnsupportedShearCorrection) {
+  auto input = makeTestField(mesh_staggered, CELL_CENTRE);
+  Options options{{"ddz", {{"first", "FFT"}}}};
+  static_cast<FakeMesh*>(mesh_staggered)->initDerivs(&options);
+  EXPECT_NO_THROW((void)DDX(input));
+  mesh_staggered->IncIntShear = true;
+  EXPECT_THROW((void)DDX(input), BoutException);
+  EXPECT_NO_THROW((void)DDX(input, CELL_CENTRE, DIFF_C2));
+  EXPECT_THROW((void)DDX(input, CELL_XLOW, DIFF_C2), BoutException);
 }
 
 TEST_F(DDZDispatchExprTest, UsesRequestedRegion) {
@@ -302,10 +352,14 @@ TEST_F(DDZDispatchExprTest, ResolvesDefaultMethodFromMesh) {
 
   const auto centre_actual = Field3D{DDZ_stencil(input, CELL_CENTRE, DIFF_DEFAULT)};
   const auto centre_expected = DDZ(input, CELL_CENTRE, "C4");
+  const auto c2 = DDZ(input, CELL_CENTRE, "C2");
+  ASSERT_FALSE(IsFieldEqual(c2, centre_expected, "RGN_NOBNDRY"));
   EXPECT_TRUE(IsFieldEqual(centre_actual, centre_expected, "RGN_NOBNDRY"));
 
   const auto staggered_actual = Field3D{DDZ_stencil(input, CELL_ZLOW, DIFF_DEFAULT)};
   const auto staggered_expected = DDZ(input, CELL_ZLOW, "C2");
+  const auto c4 = DDZ(input, CELL_ZLOW, "C4");
+  ASSERT_FALSE(IsFieldEqual(c4, staggered_expected, "RGN_NOBNDRY"));
   EXPECT_TRUE(IsFieldEqual(staggered_actual, staggered_expected, "RGN_NOBNDRY"));
 }
 
@@ -337,6 +391,21 @@ TEST_F(DDYDispatchExprTest, RejectsWithoutParallelSlices) {
   EXPECT_THROW((void)DDY_stencil(input, CELL_CENTRE), BoutException);
   EXPECT_THROW((void)DDY_stencil(input, CELL_CENTRE, "C2"), BoutException);
   EXPECT_THROW((void)DDY_stencil(input, CELL_CENTRE, DIFF_C2), BoutException);
+}
+
+TEST_F(DDYDispatchExprTwoSliceTest, RequiresAllocatedSlicesForSelectedMethod) {
+  auto input = makeTestField(mesh_staggered, CELL_CENTRE);
+  input.splitParallelSlices();
+  input.yup(0) = 1.0;
+  input.ydown(0) = 2.0;
+  EXPECT_NO_THROW((void)DDY_stencil(input, CELL_CENTRE, DIFF_C2, y_safe_region));
+  EXPECT_THROW((void)DDY_stencil(input, CELL_CENTRE, DIFF_C4, y_safe_region),
+               BoutException);
+  input.yup(1) = 3.0;
+  EXPECT_THROW((void)DDY_stencil(input, CELL_CENTRE, DIFF_C4, y_safe_region),
+               BoutException);
+  input.ydown(1) = 4.0;
+  EXPECT_NO_THROW((void)DDY_stencil(input, CELL_CENTRE, DIFF_C4, y_safe_region));
 }
 
 TEST_F(DDYDispatchExprTest, RejectsUnsupportedMethods) {
@@ -395,6 +464,8 @@ TEST_F(DDYDispatchExprTwoSliceTest, ResolvesDefaultMethodFromMesh) {
   const auto actual =
       Field3D{DDY_stencil(input, CELL_CENTRE, DIFF_DEFAULT, y_safe_region)};
   const auto expected = DDY(input, CELL_CENTRE, "C4", y_safe_region);
+  const auto c2 = DDY(input, CELL_CENTRE, "C2", y_safe_region);
+  ASSERT_FALSE(IsFieldEqual(c2, expected, y_safe_region));
   EXPECT_TRUE(IsFieldEqual(actual, expected, y_safe_region));
 }
 
@@ -406,7 +477,7 @@ protected:
     SCOPED_TRACE(name);
     static_assert(!std::is_same_v<Expr, Field3D>);
     constexpr BoutReal sentinel = -17.0;
-    Field3D actual{sentinel};
+    Field3D actual{sentinel, expected.getMesh()};
     for (auto i : actual.getRegion("RGN_NOBNDRY")) {
       actual[i] = std::numeric_limits<BoutReal>::quiet_NaN();
     }
@@ -449,6 +520,16 @@ TEST_F(StencilIntegrationTest, ExplicitStencilsMatchEagerOperators) {
   checkStencil("C2", DDZ_stencil(f, CELL_CENTRE, DIFF_C2), c2);
   checkStencil("C4", DDZ_stencil(f, CELL_CENTRE, "C4"), c4);
   checkStencil("Arakawa", bracket_arakawa(f, g), bracket(f, g, BRACKET_ARAKAWA));
+}
+
+TEST_F(StencilIntegrationTest, DirectDerivativesPreserveGuards) {
+  const auto f = makeTestField(mesh_staggered, CELL_CENTRE);
+  const auto parallel = makeParallelTestField(mesh_staggered, CELL_CENTRE);
+  checkStencil("DDX", DDX(f, CELL_CENTRE, "diff_c2"), expectedDDX(f, CELL_CENTRE, "C2"));
+  checkStencil("DDY", DDY_stencil(parallel, CELL_CENTRE, DIFF_C2),
+               DDY(parallel, CELL_CENTRE, "C2"));
+  checkStencil("StaggeredDDZ", DDZ_stencil(f, CELL_ZLOW, DIFF_C4),
+               DDZ(f, CELL_ZLOW, "C4"));
 }
 
 #if BOUT_HAS_FFTW

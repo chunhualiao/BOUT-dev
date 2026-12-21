@@ -266,11 +266,35 @@ void checkScalarPowers(T scalar) {
   }
 
   const auto sum = field + 2.0;
-  const F restricted_right{pow(sum, scalar, "RGN_NOBNDRY")};
-  const F restricted_left{pow(scalar, sum, "RGN_NOBNDRY")};
+  constexpr BoutReal marker = -17.0;
+  const auto check_region = [&](const auto& expr, BoutReal expected) {
+    // Check field construction and the expression's write set independently.
+    // A newly constructed field has no defined values outside its region.
+    const F result{expr};
+    if constexpr (std::is_same_v<F, Field3D>) {
+      EXPECT_EQ(result.getRegionID(), field.getMesh()->getRegionID("RGN_NOBNDRY"));
+    }
+    F output{marker};
+    expr.evaluate(static_cast<typename F::View>(output).data);
+    for (auto i : field.getRegion("RGN_NOBNDRY")) {
+      EXPECT_EQ(result[i], expected);
+      EXPECT_EQ(output[i], expected);
+    }
+    for (auto i : field.getRegion("RGN_GUARDS")) {
+      EXPECT_EQ(output[i], marker);
+    }
+  };
+  const auto restricted = pow(sum, scalar, "RGN_NOBNDRY");
+  check_region(restricted, 25.0);
+  check_region(pow(scalar, sum, "RGN_NOBNDRY"), 32.0);
+
+  F assigned{marker};
+  assigned = restricted;
   for (auto i : field.getRegion("RGN_NOBNDRY")) {
-    EXPECT_EQ(restricted_right[i], 25.0);
-    EXPECT_EQ(restricted_left[i], 32.0);
+    EXPECT_EQ(assigned[i], 25.0);
+  }
+  for (auto i : field.getRegion("RGN_GUARDS")) {
+    EXPECT_EQ(assigned[i], marker);
   }
 }
 } // namespace

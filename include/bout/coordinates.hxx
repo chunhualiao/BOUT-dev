@@ -420,6 +420,7 @@ public:
 
   void setIntShiftTorsion(FieldMetric IntShiftTorsion) {
     IntShiftTorsion_ = std::move(IntShiftTorsion);
+    invalidateAccessorCache();
   }
 
   ///////////////////////////////////////////////////////////

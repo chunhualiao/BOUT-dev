@@ -1595,7 +1595,16 @@ TEST_F(FieldPerpTest, PowPreservesSliceAndOperandOrder) {
   FieldPerp exponent{2.0};
   exponent.setIndex(2);
   const auto power = pow(exponent, 1.0);
-  const FieldPerp nested{pow(square, power, "RGN_NOBNDRY")};
+  constexpr BoutReal marker = -17.0;
+  FieldPerp nested{marker};
+  nested = pow(square, power, "RGN_NOBNDRY");
+  FieldPerp scalar_first{marker};
+  scalar_first = pow(3, power, "RGN_NOBNDRY");
+  EXPECT_EQ(scalar_first.getIndex(), 2);
+  for (auto i : field.getRegion("RGN_GUARDS")) {
+    EXPECT_EQ(nested[i], marker);
+    EXPECT_EQ(scalar_first[i], marker);
+  }
   EXPECT_EQ(actual_square.getIndex(), 2);
   EXPECT_EQ(actual_cube.getIndex(), 2);
   EXPECT_EQ(nested.getIndex(), 2);
@@ -1603,10 +1612,14 @@ TEST_F(FieldPerpTest, PowPreservesSliceAndOperandOrder) {
     EXPECT_EQ(actual_square[i], 9.0);
     EXPECT_EQ(actual_cube[i], 8.0);
     EXPECT_EQ(nested[i], 81.0);
+    EXPECT_EQ(scalar_first[i], 9.0);
   }
 #if CHECK > 0
   exponent.setIndex(1);
   EXPECT_THROW((void)pow(square, exponent), BoutException);
+  const auto other_plane = pow(exponent, 1.0);
+  EXPECT_THROW((void)pow(square, other_plane, "RGN_NOBNDRY"), BoutException);
+  EXPECT_THROW((void)pow(exponent, square), BoutException);
 #endif
 }
 

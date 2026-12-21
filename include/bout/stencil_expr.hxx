@@ -89,7 +89,7 @@ struct DDX_Dispatch_Op {
   int nz{0};
   STAGGER stagger{STAGGER::None};
   DIFF_METHOD method{DIFF_DEFAULT};
-  bool inc_int_shear{false};
+  DIFF_METHOD torsion_method{DIFF_DEFAULT}; // No Z correction unless shear is enabled
 
   template <typename LView>
   BOUT_HOST_DEVICE BOUT_FORCEINLINE BoutReal apply_ddz_c2(int idx,
@@ -295,11 +295,7 @@ struct DDX_Dispatch_Op {
   template <typename LView>
   BOUT_HOST_DEVICE BOUT_FORCEINLINE BoutReal apply_torsion(int idx,
                                                            const LView& lhs) const {
-    if (!inc_int_shear) {
-      return 0.0;
-    }
-
-    switch (method) {
+    switch (torsion_method) {
     case DIFF_C2:
       return coords.IntShiftTorsion(idx) * apply_ddz_c2(idx, lhs);
     case DIFF_C4:
@@ -698,7 +694,8 @@ inline bout::stencil::DDXDispatchExpr DDX(const Field3D& f,
   const auto stagger =
       f.getMesh()->getStagger(f.getLocation(), resolved_outloc, CELL_XLOW);
 
-  if (method == DIFF_DEFAULT) {
+  const auto requested = method;
+  if (requested == DIFF_DEFAULT) {
     method = f.getMesh()->getDefaultMethod(DIRECTION::X, DERIV::Standard, stagger);
   }
 
@@ -714,15 +711,31 @@ inline bout::stencil::DDXDispatchExpr DDX(const Field3D& f,
                         toString(method));
   }
 
-  if (f.getMesh()->IncIntShear && (method != DIFF_C2) && (method != DIFF_C4)) {
-    throw BoutException("DDX with integrated shear only supports DIFF_C2 and "
-                        "DIFF_C4, got {:s}",
-                        toString(method));
+  // As in eager DDX, an explicit method applies to both terms. With DEFAULT,
+  // the X derivative and its Z correction each use their own direction's settings.
+  auto torsion_method = DIFF_DEFAULT;
+  if (f.getMesh()->IncIntShear) {
+    if (resolved_outloc != f.getLocation()) {
+      throw BoutException("DDX with integrated shear requires the input and output "
+                          "at the same location for its Z correction");
+    }
+    torsion_method = requested == DIFF_DEFAULT
+                         ? f.getMesh()->getDefaultMethod(DIRECTION::Z, DERIV::Standard)
+                         : requested;
+    if ((method != DIFF_C2 && method != DIFF_C4)
+        || (torsion_method != DIFF_C2 && torsion_method != DIFF_C4)) {
+      throw BoutException("DDX with integrated shear requires C2 or C4 in both X and Z, "
+                          "got X={:s} and Z={:s}",
+                          toString(method), toString(torsion_method));
+    }
   }
 
   const auto required_guards = requiredDDXGuards(method, stagger);
-  ASSERT2(required_guards >= 0);
-  ASSERT2(f.getMesh()->getNguard(DIRECTION::X) >= required_guards);
+  const auto guards = f.getMesh()->getNguard(DIRECTION::X);
+  if (guards < required_guards) {
+    throw BoutException("DDX with {:s} requires {:d} X guard cell(s), got {:d}",
+                        toString(method), required_guards, guards);
+  }
 
   const auto region_id = f.getMesh()->getRegionID(region);
 
@@ -731,7 +744,7 @@ inline bout::stencil::DDXDispatchExpr DDX(const Field3D& f,
       static_cast<Field3D::View>(f),
       bout::stencil::DDX_Dispatch_Op{
           CoordinatesAccessor{f.getCoordinates(resolved_outloc)}, f.getNy(), f.getNz(),
-          stagger, method, f.getMesh()->IncIntShear},
+          stagger, method, torsion_method},
       f.getMesh(),
       resolved_outloc,
       f.getDirections(),
@@ -793,6 +806,13 @@ makeDDYStencilExpr(const FieldType& f, CELL_LOC outloc, DIFF_METHOD method,
   bout::stencil::DDY_Dispatch_Op op{
       CoordinatesAccessor{f.getCoordinates(resolved_outloc)}, f.getNz(), method};
   for (int slice = 0; slice < required_slices; ++slice) {
+    // A slice pair can exist before its arrays have been allocated. Check
+    // before taking either pointer, including in builds without ASSERT2.
+    if (!f.yup(slice).isAllocated() || !f.ydown(slice).isAllocated()) {
+      throw BoutException("DDY_stencil with {:s} requires allocated yup and ydown "
+                          "arrays for slice {:d}",
+                          toString(method), slice);
+    }
     op.up[slice] = view.yup(slice).data;
     op.down[slice] = view.ydown(slice).data;
   }
